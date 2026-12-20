@@ -1,4 +1,4 @@
-// Microdroid Linux Lab - payload modules (stage 1).
+// Microdroid Linux Lab - payload modules (stage 1 + stage 2 probe).
 #include "modules.h"
 
 #include <unistd.h>
@@ -8,6 +8,7 @@
 
 #include "log.h"
 #include "probe.h"
+#include "probe2.h"
 
 namespace {
 
@@ -79,8 +80,8 @@ void busybox_shutdown(PayloadContext&) {}
 
 const char* busybox_status(const PayloadContext& ctx) {
     return ctx.has_busybox
-                   ? "BusyBox detectado; consola interactiva pendiente (fase 2)"
-                   : "No disponible: BusyBox ARM64 + musl se integra en la fase 2";
+                   ? "BusyBox detectado; consola interactiva se añade tras la sonda de fase 2"
+                   : "No disponible: BusyBox ARM64 + musl se integra tras la sonda de fase 2";
 }
 
 const PayloadModule kModules[] = {
@@ -88,6 +89,8 @@ const PayloadModule kModules[] = {
          diagnostics_status},
         {"busybox", "stage1-probe", busybox_probe, busybox_init, busybox_shutdown,
          busybox_status},
+        {"probe2", "stage2-probe", probe2_probe, probe2_init, probe2_shutdown,
+         probe2_status},
 };
 
 }  // namespace

@@ -48,6 +48,8 @@ import com.microlinux.avflab.core.LabRepository
 import com.microlinux.avflab.core.StatusRow
 import com.microlinux.avflab.core.VmLogStatus
 
+private const val LAB_CLIENT = LabRepository.CLIENT_NAME
+
 private fun stateColor(state: CheckState): Color = when (state) {
     CheckState.OK -> LabColors.Green
     CheckState.WARN -> LabColors.Amber
@@ -465,7 +467,8 @@ fun VmManagerScreen(
             Spacer(Modifier.height(4.dp))
             Text(
                 "La memoria se limita a 128–2048 MiB (valor inicial recomendado: 256 MiB para 4 GB " +
-                    "de RAM física). El almacenamiento cifrado es opcional y experimental (fase 5).",
+                    "de RAM física). El almacenamiento cifrado es opcional; la sonda de fase 2 lo " +
+                    "prueba con 16 MiB (--storage) y verifica su persistencia entre arranques.",
                 fontSize = 11.sp,
                 color = LabColors.Muted,
                 lineHeight = 15.sp,
@@ -495,6 +498,31 @@ fun VmManagerScreen(
             )
         }
 
+        LabCard("COMANDOS DIRECTOS · aShell / Shizuku (SIN PC)") {
+            Text(
+                "Sin PC y sin 'adb shell'. Pulsa antes 'Preparar archivos' en la app: el payload, " +
+                    "vm_config.json, los scripts y $LAB_CLIENT quedan en " +
+                    "${LabRepository.APP_EXTERNAL_DIR}. Aquí se copian con 'cp' a " +
+                    "${LabRepository.VM_DIR}, la VM se lanza en segundo plano con nohup y la sonda " +
+                    "se ejecuta desde el mismo aShell sin TTY (-c 'probe').",
+                fontSize = 11.sp,
+                color = LabColors.Muted,
+                lineHeight = 15.sp,
+            )
+            Spacer(Modifier.height(8.dp))
+            LabRepository.aShellCommandSteps(state.memMib, state.storageMib).forEach { step ->
+                CommandStepCard(step, onCopy)
+            }
+            Text(
+                "La sonda usa --storage con ${if (state.storageMib > 0) "${state.storageMib} MiB" else "16 MiB (valor por defecto)"}. " +
+                    "Modo interactivo completo (raw TTY): $LAB_CLIENT <CID> 5000 desde 'adb shell -t' " +
+                    "o Termux+ADB; en aShell usa siempre -c '<comando>' o una tubería.",
+                fontSize = 11.sp,
+                color = LabColors.Amber,
+                lineHeight = 15.sp,
+            )
+        }
+
         LabCard("RUTA AUTOMÁTICA (SCRIPTS INCLUIDOS)") {
             LabRepository.automaticRouteSteps().forEach { step ->
                 CommandStepCard(step, onCopy)
@@ -515,8 +543,8 @@ fun LinuxScreen(state: LabUiState) {
     val report = state.report
     ScreenColumn {
         LabCard("PAYLOAD MICRODROID") {
-            InfoLine("Producto", "Microdroid Linux Lab · fase 1 (payload diagnóstico)")
-            InfoLine("Versión del payload", logs.payloadVersion ?: "0.1.0-stage1 (incluida en el APK)")
+            InfoLine("Producto", "Microdroid Linux Lab · fase 2 (sonda previa a BusyBox/shell)")
+            InfoLine("Versión del payload", logs.payloadVersion ?: "0.2.0-stage2-probe (incluida en el APK)")
             InfoLine("ABI de compilación", "arm64-v8a (ELF64 AArch64, solo ARM64)")
             InfoLine("Punto de entrada", "AVmPayload_main (vm_main.h, API 35)")
             InfoLine("API VM Payload", "vm_payload.h de AOSP android-15.0.0_r1")
@@ -541,9 +569,9 @@ fun LinuxScreen(state: LabUiState) {
                 null -> "No integrado todavía · fase 2 (BusyBox ARM64 + musl)"
             }
             InfoLine("BusyBox", busybox, if (logs.busyboxDetected == true) LabColors.Green else LabColors.Amber)
-            InfoLine("Shell (sh / ash)", "No incluida en la fase 1 · planificada para la fase 2", LabColors.Amber)
+            InfoLine("Shell (sh / ash)", "Pendiente: se integra cuando la sonda de fase 2 confirme permisos y vsock", LabColors.Amber)
+            InfoLine("Canal Android ↔ VM", "Sonda AF_VSOCK puerto 5000 + $LAB_CLIENT (modo -c y TTY raw)", LabColors.Cyan)
             InfoLine("Utilidades POSIX (musl)", "Planificadas para la fase 3", LabColors.Amber)
-            InfoLine("Canal Android ↔ VM", "Planificado para la fase 4 (vsock / binder RPC)", LabColors.Amber)
             InfoLine("Gestión de procesos", "Planificada para la fase 5", LabColors.Amber)
             InfoLine("Distribuciones ARM64 (Debian)", "En estudio para la fase 6 (no implementado)", LabColors.Amber)
         }
@@ -568,8 +596,8 @@ fun LinuxScreen(state: LabUiState) {
 
         LabCard("HOJA DE RUTA") {
             listOf(
-                "Fase 1 · Payload ARM64 funcional dentro de Microdroid (actual)",
-                "Fase 2 · Shell y herramientas BusyBox",
+                "Fase 1 · Payload ARM64 funcional dentro de Microdroid (validada en HONOR X5c)",
+                "Fase 2 · Sonda previa (actual) y después shell y herramientas BusyBox",
                 "Fase 3 · Userland Linux ampliado con musl",
                 "Fase 4 · Comunicación bidireccional Android ↔ VM",
                 "Fase 5 · Almacenamiento persistente y administración de procesos",
@@ -593,11 +621,29 @@ fun LinuxScreen(state: LabUiState) {
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "Esta versión NO es una VM Debian completa. Es un payload de diagnóstico ejecutado " +
-                    "en Microdroid; no incluye shell ni userland Linux todavía.",
+                "Esta versión NO es una VM Debian completa. Es un payload con la sonda de fase 2 " +
+                    "(permisos de ejecución, AF_VSOCK, /dev/tty*, --storage); todavía no incluye " +
+                    "BusyBox ni shell interactiva.",
                 fontSize = 11.sp,
                 color = LabColors.Amber,
                 lineHeight = 15.sp,
+            )
+        }
+
+        LabCard("SONDA FASE 2 · PROBE2") {
+            val probe = state.logs.probeLines
+            Text(
+                "Resultados de las 5 comprobaciones previas a BusyBox: ejecución desde el APK, " +
+                    "directorios escribibles + memfd, AF_VSOCK 5000, /dev/tty* + PTY y persistencia " +
+                    "con --storage. También se sirven por vsock: $LAB_CLIENT <CID> 5000 -c probe.",
+                fontSize = 11.sp,
+                color = LabColors.Muted,
+                lineHeight = 15.sp,
+            )
+            Spacer(Modifier.height(6.dp))
+            MonoBlock(
+                text = probe.joinToString("\n"),
+                maxHeight = 280.dp,
             )
         }
 

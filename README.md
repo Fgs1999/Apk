@@ -24,7 +24,7 @@ compilación y publicación de APK mediante GitHub Actions.
 | `Microdroid-Linux-Lab.apk` (host) | Generado y firmado. Embebe el APK de payload y los scripts ADB como assets. |
 | Comprobaciones ELF y de símbolos en CI | Automatizadas en `scripts/verify-artifacts.sh`. |
 | `SHA256SUMS.txt`, `BUILD-INFO.txt`, artifacts y releases | Generados por `.github/workflows/build.yml`. |
-| Ejecución física en HONOR X5c (NLA-LX3) | **Pendiente de validación manual.** El entorno de desarrollo no tiene el teléfono conectado. |
+| Ejecución física en HONOR X5c (NLA-LX3) | Fase 1 validada. Fase 2 en sonda previa (permisos, vsock, /dev/tty*, --storage). |
 | Shell, BusyBox, musl, canal Android↔VM, storage persistente, Debian | **No implementado** (fases 2–6). |
 
 ---
@@ -160,7 +160,8 @@ Requisitos para compilar (local o CI):
   donde corre `vm run-app` o con `adb-stop.sh` (SIGTERM al proceso `vm run-app`).
 - **Clave de firma de prueba pública** (`keystore/microlab-test.jks`). Sirve
   para sideload y para actualizar entre compilaciones; no es para producción.
-- **Validación física pendiente** en el HONOR X5c (ver sección 15).
+- **Sonda de fase 2 pendiente de resultados físicos** en el HONOR X5c: ejecución desde el
+  APK, AF_VSOCK desde UID 2000, /dev/tty* y persistencia con `--storage 16`.
 
 ---
 

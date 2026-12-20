@@ -9,7 +9,7 @@
 #   ANDROID_NDK_HOME                  optional, defaults to
 #                                     $ANDROID_HOME/ndk/$NDK_VERSION
 # Optional:
-#   LAB_VERSION       payload version string (default 0.1.0-stage1)
+#   LAB_VERSION       payload version string (default 0.2.0-stage2-probe)
 #   LAB_KEYSTORE      test keystore (default keystore/microlab-test.jks)
 set -euo pipefail
 
@@ -25,7 +25,7 @@ BT_VERSION="${BUILD_TOOLS_VERSION:-35.0.0}"
 PLATFORM="${ANDROID_PLATFORM:-android-35}"
 NDK_VERSION="${NDK_VERSION:-27.2.12479018}"
 CMAKE_VERSION="${CMAKE_VERSION:-3.22.1}"
-LAB_VERSION="${LAB_VERSION:-0.1.0-stage1}"
+LAB_VERSION="${LAB_VERSION:-0.2.0-stage2-probe}"
 
 BUILD_TOOLS="$SDK/build-tools/$BT_VERSION"
 ANDROID_JAR="$SDK/platforms/$PLATFORM/android.jar"
@@ -82,12 +82,17 @@ echo "== [1/6] Configure CMake (NDK $NDK_VERSION, arm64-v8a, API 35) =="
   -DCMAKE_LIBRARY_OUTPUT_DIRECTORY="$OBJ" \
   -DLAB_PAYLOAD_VERSION="$LAB_VERSION"
 
-echo "== [2/6] Build payload shared library =="
-"$CMAKE" --build "$BUILD/cmake" --target microlab_payload -j "$(nproc 2>/dev/null || echo 2)"
+echo "== [2/6] Build payload shared library + stage-2 exec probe helper =="
+"$CMAKE" --build "$BUILD/cmake" --target microlab_payload lab_exec_probe -j "$(nproc 2>/dev/null || echo 2)"
 
 SO="$OBJ/microlab_payload.so"
 if [[ ! -f "$SO" ]]; then
   echo "ERROR: payload library was not produced: $SO" >&2
+  exit 1
+fi
+EXEC_PROBE="$OBJ/lab-exec-probe"
+if [[ ! -f "$EXEC_PROBE" ]]; then
+  echo "ERROR: stage-2 probe helper was not produced: $EXEC_PROBE" >&2
   exit 1
 fi
 
@@ -126,8 +131,22 @@ if ! "$LLVM_READELF" -lW "$SO" | grep -E 'LOAD' | grep -qE '0x4000'; then
   echo "WARN: no 0x4000 LOAD alignment found; check 16 KiB page compatibility" >&2
 fi
 
+# Stage-2 probe helper: tiny static ARM64 executable.
+PROBE_ELF="$("$LLVM_READELF" -h "$EXEC_PROBE")"
+echo "$PROBE_ELF" | grep -q 'ELF64' || { echo "ERROR: lab-exec-probe is not ELF64" >&2; exit 1; }
+echo "$PROBE_ELF" | grep -q 'AArch64' || { echo "ERROR: lab-exec-probe is not AArch64" >&2; exit 1; }
+echo "$PROBE_ELF" | grep -q 'DYN (Shared object file)' || { echo "ERROR: lab-exec-probe is not a static PIE (DYN)" >&2; exit 1; }
+if "$LLVM_READELF" -d "$EXEC_PROBE" 2>/dev/null | grep -q '(NEEDED)'; then
+  echo "ERROR: lab-exec-probe must be static (DT_NEEDED present)" >&2
+  exit 1
+fi
+if ! "$LLVM_READELF" -lW "$EXEC_PROBE" | grep -E 'LOAD' | grep -qE '0x4000'; then
+  echo "WARN: no 0x4000 LOAD alignment in lab-exec-probe; check 16 KiB page compatibility" >&2
+fi
+
 echo "== [4/6] Package payload APK =="
 cp "$SO" "$STAGE/lib/arm64-v8a/microlab_payload.so"
+cp "$EXEC_PROBE" "$STAGE/assets/lab-exec-probe"
 cp "$ROOT/payload/apk/assets/vm_config.json" "$STAGE/assets/vm_config.json"
 cp "$ROOT/payload/apk/assets/vm_config.json" "$DIST/vm_config.json"
 
@@ -138,7 +157,7 @@ cp "$ROOT/payload/apk/assets/vm_config.json" "$DIST/vm_config.json"
   --min-sdk-version 35 \
   --target-sdk-version 35
 # Store the payload uncompressed so Microdroid can map it directly.
-(cd "$STAGE" && zip -0 -q "$BUILD/base.apk" lib/arm64-v8a/microlab_payload.so assets/vm_config.json)
+(cd "$STAGE" && zip -0 -q "$BUILD/base.apk" lib/arm64-v8a/microlab_payload.so assets/vm_config.json assets/lab-exec-probe)
 
 "$BUILD_TOOLS/zipalign" -P 16 -f 4 "$BUILD/base.apk" "$BUILD/aligned.apk"
 
@@ -175,6 +194,8 @@ echo "$UNZIP_LIST" | grep -qx 'lib/arm64-v8a/microlab_payload.so' \
   || { echo "ERROR: payload APK does not contain lib/arm64-v8a/microlab_payload.so" >&2; exit 1; }
 echo "$UNZIP_LIST" | grep -qx 'assets/vm_config.json' \
   || { echo "ERROR: payload APK does not contain assets/vm_config.json" >&2; exit 1; }
+echo "$UNZIP_LIST" | grep -qx 'assets/lab-exec-probe' \
+  || { echo "ERROR: payload APK does not contain assets/lab-exec-probe" >&2; exit 1; }
 if echo "$UNZIP_LIST" | grep -qE 'libvm_payload\.so|libc\+\+_shared\.so'; then
   echo "ERROR: stub or shared STL was packaged into the payload APK" >&2
   exit 1

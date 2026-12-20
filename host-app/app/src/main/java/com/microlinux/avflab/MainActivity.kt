@@ -95,7 +95,7 @@ fun LabApp(viewModel: LabViewModel = viewModel()) {
                             letterSpacing = 1.2.sp,
                         )
                         Text(
-                            text = "AVF · Microdroid · ARM64 · fase 1 (payload diagnóstico)",
+                            text = "AVF · Microdroid · ARM64 · fase 2 (sonda previa)",
                             style = MaterialTheme.typography.labelSmall,
                             color = LabColors.Muted,
                         )

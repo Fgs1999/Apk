@@ -48,10 +48,15 @@ echo "== Preparing $VM_DIR =="
 for f in adb-prepare.sh adb-run.sh adb-stop.sh adb-logs.sh; do
   "$ADB" push "$ROOT/scripts/$f" "$VM_DIR/$f" >/dev/null
 done
+# Host-side vsock client (used for the stage-2 probe and shell).
+if [[ -f "$ROOT/dist/microlab-client" ]]; then
+  "$ADB" push "$ROOT/dist/microlab-client" "$VM_DIR/microlab-client" >/dev/null
+  "$ADB" shell "chmod 755 $VM_DIR/microlab-client"
+fi
 for f in BUILD-INFO.txt SHA256SUMS.txt; do
   [[ -f "$ROOT/dist/$f" ]] && "$ADB" push "$ROOT/dist/$f" "$VM_DIR/$f" >/dev/null || true
 done
-"$ADB" shell "chmod 644 $VM_DIR/Microdroid-Payload.apk; ls -l $VM_DIR"
+"$ADB" shell "chmod 644 $VM_DIR/Microdroid-Payload.apk; [ -s $VM_DIR/instance_id ] || rm -f $VM_DIR/instance_id; ls -l $VM_DIR"
 
 echo "== Generating IDSIG with '$VM create-idsig' =="
 "$ADB" shell "$VM create-idsig $VM_DIR/Microdroid-Payload.apk $VM_DIR/payload.idsig"
