@@ -30,6 +30,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -366,6 +370,13 @@ fun VmManagerScreen(
     onCopy: (String, String) -> Unit,
     onMemChange: (Int) -> Unit,
     onStorageChange: (Int) -> Unit,
+    onAuthorizeShizuku: () -> Unit = {},
+    onBindShizuku: () -> Unit = {},
+    onStartVmShizuku: (Boolean) -> Unit = {},
+    onRunProbeShizuku: (String) -> Unit = {},
+    onRefreshLogsShizuku: () -> Unit = {},
+    onStopVmShizuku: () -> Unit = {},
+    onRefreshShizukuStatus: () -> Unit = {},
 ) {
     val logs = state.logs
     val staged = state.staged
@@ -389,6 +400,78 @@ fun VmManagerScreen(
                 OutlinedButton(onClick = onRefresh) {
                     Text("Actualizar logs")
                 }
+            }
+        }
+
+        var showManual by remember { mutableStateOf(false) }
+
+        LabCard("SHIZUKU · CONTROL DIRECTO (SIN PC)") {
+            Text(
+                "Estado: ${state.shizukuStatus}",
+                fontSize = 12.sp,
+                color = if (state.shizukuReady) LabColors.Green else LabColors.Amber,
+                fontFamily = FontFamily.Monospace,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "CID: ${state.logs.cid ?: "—"} · ${if (state.logs.payloadReady || state.logs.cid != null) "RUNNING" else "STOPPED"}",
+                fontSize = 12.sp,
+                color = LabColors.Text,
+                fontFamily = FontFamily.Monospace,
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onAuthorizeShizuku, enabled = !state.busy) {
+                    Text("Autorizar Shizuku")
+                }
+                OutlinedButton(onClick = onBindShizuku, enabled = !state.busy && state.shizukuReady) {
+                    Text("Vincular servicio")
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { onStartVmShizuku(false) }, enabled = !state.busy && state.shizukuReady) {
+                    Text("Iniciar VM (sin storage)")
+                }
+                Button(onClick = { onStartVmShizuku(true) }, enabled = !state.busy && state.shizukuReady) {
+                    Text("Iniciar VM (con storage)")
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { onRunProbeShizuku("probe") }, enabled = !state.busy && state.shizukuReady) {
+                    Text("Ejecutar sonda (probe)")
+                }
+                OutlinedButton(onClick = onRefreshLogsShizuku, enabled = !state.busy && state.shizukuReady) {
+                    Text("Actualizar logs")
+                }
+                OutlinedButton(onClick = onStopVmShizuku, enabled = !state.busy && state.shizukuReady) {
+                    Text("Detener VM")
+                }
+            }
+            if (state.probeResult.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text("Resultado de la sonda:", fontSize = 11.sp, color = LabColors.Muted)
+                MonoBlock(text = state.probeResult, maxHeight = 160.dp)
+            }
+            Spacer(Modifier.height(4.dp))
+            TextButton(onClick = onRefreshShizukuStatus) {
+                Text("Actualizar estado Shizuku", color = LabColors.Cyan, fontSize = 12.sp)
+            }
+        }
+
+        LabCard("MODO MANUAL AVANZADO (ADB / aShell)") {
+            Text(
+                "Comandos ADB/aShell ocultos por defecto. Pulsa para mostrar.",
+                fontSize = 11.sp,
+                color = LabColors.Muted,
+            )
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(onClick = { showManual = !showManual }) {
+                Text(if (showManual) "Ocultar comandos manuales" else "Mostrar comandos manuales")
+            }
+            if (showManual) {
+                Spacer(Modifier.height(8.dp))
             }
         }
 
@@ -475,6 +558,7 @@ fun VmManagerScreen(
             )
         }
 
+        if (showManual) {
         LabCard("COMANDOS ADB · EJECUCIÓN ASISTIDA") {
             Text(
                 "Estos comandos se ejecutan en tu ordenador con ADB (UID 2000, sin root). " +
@@ -527,6 +611,7 @@ fun VmManagerScreen(
             LabRepository.automaticRouteSteps().forEach { step ->
                 CommandStepCard(step, onCopy)
             }
+        }
         }
 
         Spacer(Modifier.height(18.dp))

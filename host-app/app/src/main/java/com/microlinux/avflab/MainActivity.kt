@@ -149,6 +149,13 @@ fun LabApp(viewModel: LabViewModel = viewModel()) {
                     onCopy = copy,
                     onMemChange = viewModel::setMemMib,
                     onStorageChange = viewModel::setStorageMib,
+                    onAuthorizeShizuku = viewModel::authorizeShizuku,
+                    onBindShizuku = viewModel::bindShizuku,
+                    onStartVmShizuku = viewModel::startVmShizuku,
+                    onRunProbeShizuku = viewModel::runProbeShizuku,
+                    onRefreshLogsShizuku = viewModel::refreshLogsShizuku,
+                    onStopVmShizuku = viewModel::stopVmShizuku,
+                    onRefreshShizukuStatus = viewModel::refreshShizukuStatus,
                 )
                 2 -> LinuxScreen(state = state)
                 else -> DiagnosticsScreen(
