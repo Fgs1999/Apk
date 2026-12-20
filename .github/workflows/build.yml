@@ -58,14 +58,18 @@ jobs:
         run: |
           set -euo pipefail
           grep -q 'gradle-8.11.1-bin.zip' host-app/gradle/wrapper/gradle-wrapper.properties
-          grep -q 'android-15.0.0_r1' payload/include/vm_payload.h
+          grep -q 'AVmPayload_notifyPayloadReady' payload/include/vm_payload.h
+          grep -q 'AVmPayload_main' payload/include/vm_main.h
+          grep -q 'android-15.0.0_r1' docs/RELEASE-NOTES.md
           chmod +x scripts/*.sh host-app/gradlew
           for f in scripts/*.sh; do bash -n "$f"; done
-          echo "ANDROID_HOME=$ANDROID_HOME"
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "ANDROID_SDK=$SDK"
           echo "ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-}"
-          ls "$ANDROID_HOME/ndk/$NDK_VERSION/build/cmake/android.toolchain.cmake"
-          ls "$ANDROID_HOME/cmake/$CMAKE_VERSION/bin/ninja"
-          ls "$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION/aapt2"
+          test -f "$SDK/ndk/$NDK_VERSION/build/cmake/android.toolchain.cmake"
+          test -x "$SDK/cmake/$CMAKE_VERSION/bin/ninja"
+          test -x "$SDK/build-tools/$BUILD_TOOLS_VERSION/aapt2"
+          test -f "$SDK/platforms/$ANDROID_PLATFORM/android.jar"
           java -version
 
       - name: Build Microdroid payload (ARM64 only) and payload APK
