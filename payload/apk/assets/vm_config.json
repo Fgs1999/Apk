@@ -1,0 +1,7 @@
+{
+  "task": {
+    "type": "microdroid_launcher",
+    "command": "microlab_payload.so"
+  },
+  "export_tombstones": true
+}

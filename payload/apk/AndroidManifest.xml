@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright 2026 Microdroid Linux Lab contributors
+  Licensed under the Apache License, Version 2.0.
+
+  This manifest belongs to Microdroid-Payload.apk (the VM payload APK).
+  It is NOT the host application Microdroid-Linux-Lab.apk.
+  The payload APK contains no DEX code: only lib/arm64-v8a/microlab_payload.so
+  and assets/vm_config.json.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.microlinux.avflab.payload"
+    android:versionCode="1"
+    android:versionName="0.1.0">
+
+    <uses-sdk
+        android:minSdkVersion="35"
+        android:targetSdkVersion="35" />
+
+    <uses-feature
+        android:name="android.software.virtualization_framework"
+        android:required="false" />
+
+    <application
+        android:hasCode="false"
+        android:label="Microdroid Linux Lab Payload" />
+</manifest>
