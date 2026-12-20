@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="lab_background">#070B10</color>
+    <color name="lab_accent">#35D0E0</color>
+</resources>
