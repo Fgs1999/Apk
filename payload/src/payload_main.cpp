@@ -28,7 +28,7 @@
 #include "probe.h"
 
 #ifndef LAB_PAYLOAD_VERSION
-#define LAB_PAYLOAD_VERSION "0.1.0-stage1"
+#define LAB_PAYLOAD_VERSION "0.2.0-stage2-probe"
 #endif
 
 namespace {

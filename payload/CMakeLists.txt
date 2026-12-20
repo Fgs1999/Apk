@@ -19,7 +19,7 @@ if(NOT ANDROID_ABI STREQUAL "arm64-v8a")
   message(FATAL_ERROR "Microdroid payload must be built for arm64-v8a (got '${ANDROID_ABI}')")
 endif()
 
-set(LAB_PAYLOAD_VERSION "0.1.0-stage1" CACHE STRING "Payload version string")
+set(LAB_PAYLOAD_VERSION "0.2.0-stage2-probe" CACHE STRING "Payload version string")
 
 # ---------------------------------------------------------------------------
 # Link-only stub of the official AOSP VM Payload API (vm_payload.h / vm_main.h)
@@ -44,6 +44,8 @@ add_library(microlab_payload SHARED
   src/payload_main.cpp
   src/probe.cpp
   src/modules.cpp
+  src/probe2.cpp
+  src/vsock.cpp
   src/log.cpp
 )
 # The payload file is named exactly as required by assets/vm_config.json:
@@ -81,6 +83,27 @@ target_link_options(microlab_payload PRIVATE
 )
 # Static libc++ so the payload does not need libc++_shared.so in the APK.
 target_link_libraries(microlab_payload PRIVATE c++_static)
+
+# ---------------------------------------------------------------------------
+# Stage-2 probe helper: tiny static ARM64 executable packaged as
+# assets/lab-exec-probe inside the payload APK. The payload tries to execute
+# it from the APK contents, encrypted storage, /tmp, /dev/shm and a memfd.
+# ---------------------------------------------------------------------------
+add_executable(lab_exec_probe src/exec_probe.c)
+set_target_properties(lab_exec_probe PROPERTIES
+  OUTPUT_NAME "lab-exec-probe"
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}"
+)
+target_compile_options(lab_exec_probe PRIVATE
+  -Os -Wall -Wextra
+  -fPIE -fstack-protector-strong
+)
+target_link_options(lab_exec_probe PRIVATE
+  -static-pie
+  "-Wl,-z,max-page-size=16384"
+  "-Wl,--build-id=sha1"
+  -s
+)
 
 install(TARGETS microlab_payload
   LIBRARY DESTINATION lib/arm64-v8a

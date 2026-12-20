@@ -30,6 +30,9 @@ done
 for f in adb-prepare.sh adb-run.sh adb-stop.sh adb-logs.sh; do
   "$ADB" push "$ROOT/scripts/$f" "$APP_REL/scripts/$f" >/dev/null
 done
+if [[ -f "$ROOT/dist/microlab-client" ]]; then
+  "$ADB" push "$ROOT/dist/microlab-client" "$APP_REL/scripts/microlab-client" >/dev/null
+fi
 "$ADB" shell "ls -l $APP_REL/payload $APP_REL/scripts" || true
 
 echo

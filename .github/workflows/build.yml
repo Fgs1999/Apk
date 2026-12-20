@@ -14,8 +14,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  LAB_VERSION: 0.1.0
-  PAYLOAD_VERSION: 0.1.0-stage1
+  LAB_VERSION: 0.2.0-probe
+  PAYLOAD_VERSION: 0.2.0-stage2-probe
   ANDROID_PLATFORM: android-35
   BUILD_TOOLS_VERSION: 35.0.0
   NDK_VERSION: 27.2.12479018
@@ -63,6 +63,9 @@ jobs:
           grep -q 'android-15.0.0_r1' docs/RELEASE-NOTES.md
           chmod +x scripts/*.sh host-app/gradlew
           for f in scripts/*.sh; do bash -n "$f"; done
+          grep -q 'microlab-client' tools/bridge/microlab-client.c
+          test -f payload/src/probe2.cpp
+          test -f tools/bridge/microlab-client.c
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           echo "ANDROID_SDK=$SDK"
           echo "ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-}"
@@ -76,6 +79,9 @@ jobs:
         env:
           LAB_VERSION: ${{ env.PAYLOAD_VERSION }}
         run: bash scripts/build-payload.sh
+
+      - name: Build microlab-client (ARM64 host vsock client)
+        run: bash scripts/build-client.sh
 
       - name: Build host Android application
         run: bash scripts/build-host.sh
@@ -92,6 +98,7 @@ jobs:
           path: |
             dist/Microdroid-Linux-Lab.apk
             dist/Microdroid-Payload.apk
+            dist/microlab-client
             dist/SHA256SUMS.txt
             dist/BUILD-INFO.txt
             dist/vm_config.json
@@ -133,6 +140,7 @@ jobs:
           gh release create "$TAG" \
             dist/Microdroid-Linux-Lab.apk \
             dist/Microdroid-Payload.apk \
+            dist/microlab-client \
             dist/SHA256SUMS.txt \
             dist/BUILD-INFO.txt \
             dist/vm_config.json \

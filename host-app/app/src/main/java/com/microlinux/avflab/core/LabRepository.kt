@@ -42,6 +42,7 @@ data class VmLogStatus(
     val guestMemory: String? = null,
     val encryptedStorage: Boolean? = null,
     val busyboxDetected: Boolean? = null,
+    val probeLines: List<String> = emptyList(),
     val payloadLines: List<String> = emptyList(),
     val errorLines: List<String> = emptyList(),
 )
@@ -62,9 +63,12 @@ object LabRepository {
     const val DEFAULT_MEM_MIB = 256
     const val APP_EXTERNAL_DIR = "/sdcard/Android/data/$PACKAGE_NAME/files"
 
+    const val CLIENT_NAME = "microlab-client"
+
     private val ASSET_NAMES = listOf(
         "Microdroid-Payload.apk",
         "vm_config.json",
+        CLIENT_NAME,
         "adb-preflight.sh",
         "adb-install.sh",
         "adb-prepare.sh",
@@ -109,7 +113,7 @@ object LabRepository {
                 context.assets.open(name).use { input ->
                     target.outputStream().use { output -> input.copyTo(output) }
                 }
-                if (name.endsWith(".sh")) target.setExecutable(true, false)
+                if (name.endsWith(".sh") || name == CLIENT_NAME) target.setExecutable(true, false)
                 val digest = sha256(target)
                 lines += "OK ${target.name} (${target.length()} bytes, sha256 ${digest.take(16)}…)"
             }.onFailure { error ->
@@ -201,6 +205,13 @@ object LabRepository {
             payloadLines.any { it.contains("No disponible: BusyBox") } -> false
             else -> null
         }
+        val probeLines = combined.lineSequence()
+            .filter { it.contains("[PROBE2]") }
+            .map { line ->
+                val idx = line.indexOf("[PROBE2]")
+                line.substring(idx).trim()
+            }
+            .toList()
 
         return VmLogStatus(
             vmLog = vmLog,
@@ -217,6 +228,7 @@ object LabRepository {
             guestMemory = memory,
             encryptedStorage = encryptedStorage,
             busyboxDetected = busyboxDetected,
+            probeLines = probeLines.takeLast(160),
             payloadLines = payloadLines.takeLast(120),
             errorLines = errorLines.takeLast(60),
         )
@@ -261,10 +273,11 @@ object LabRepository {
             CommandStep(
                 id = "run",
                 title = "4 · Ejecutar con vm run-app",
-                command = run,
+                command = "[ -s $VM_DIR/instance_id ] || rm -f $VM_DIR/instance_id\n" + run,
                 note = "Memoria inicial 256 MiB. instance.img (10 MiB) lo crea run-app si no existe. " +
                     "Si 'vm run-app --help' lista --instance-id-file, añádelo antes de las rutas " +
-                    "(scripts/adb-run.sh lo detecta automáticamente).",
+                    "(scripts/adb-run.sh lo detecta automáticamente). Un instance_id vacío (0 bytes) " +
+                    "se borra antes de lanzar porque run-app lo lee con read_exact.",
             ),
             CommandStep(
                 id = "status",
@@ -312,6 +325,74 @@ object LabRepository {
 
     fun runAppCommand(memMib: Int, storageMib: Int): String =
         commandSteps(memMib, storageMib).first { it.id == "run" }.command
+
+    /**
+     * Direct commands for aShell / Shizuku (UID 2000, no PC, no `adb shell`).
+     * Files come from the app's external directory with `cp` instead of `adb push`,
+     * the VM starts in the background with nohup and the vsock probe runs in
+     * non-interactive mode (`microlab-client <CID> 5000 -c probe`).
+     */
+    fun aShellCommandSteps(memMib: Int, storageMib: Int): List<CommandStep> {
+        val probeStorageMib = if (storageMib > 0) storageMib else 16
+        val runBg = "nohup $VM_BIN run-app --name MicrodroidLinuxLab --mem $memMib --debug full " +
+            "--log \$DIR/logs/vm.log --console \$DIR/logs/console.log " +
+            "--storage \$DIR/storage.img --storage-size ${probeStorageMib * 1024 * 1024} " +
+            "--config-path assets/vm_config.json --instance-id-file \$DIR/instance_id " +
+            "\$DIR/Microdroid-Payload.apk \$DIR/payload.idsig \$DIR/instance.img " +
+            "> \$DIR/logs/run.log 2>&1 < /dev/null &"
+        return listOf(
+            CommandStep(
+                id = "ashell-prepare",
+                title = "1 · Preparar desde la app (cp, sin adb push)",
+                command = "DIR=$VM_DIR\n" +
+                    "APP=$APP_EXTERNAL_DIR\n" +
+                    "mkdir -p \$DIR/logs\n" +
+                    "cp \$APP/payload/Microdroid-Payload.apk \$DIR/Microdroid-Payload.apk\n" +
+                    "cp \$APP/scripts/$CLIENT_NAME \$DIR/$CLIENT_NAME\n" +
+                    "chmod 755 \$DIR/$CLIENT_NAME\n" +
+                    "[ -s \$DIR/instance_id ] || rm -f \$DIR/instance_id",
+                note = "Pulsa antes 'Preparar archivos' en la app. Copia el payload y $CLIENT_NAME " +
+                    "desde la carpeta de la app (ya no hace falta adb push). Borra un instance_id vacío.",
+            ),
+            CommandStep(
+                id = "ashell-idsig",
+                title = "2 · Generar IDSIG",
+                command = "$VM_BIN create-idsig \$DIR/Microdroid-Payload.apk \$DIR/payload.idsig",
+                note = "Usa la CLI del dispositivo (/apex/com.android.virt/bin/vm).",
+            ),
+            CommandStep(
+                id = "ashell-run-bg",
+                title = "3 · Lanzar vm run-app en segundo plano (nohup, storage $probeStorageMib MiB)",
+                command = "[ -s \$DIR/instance_id ] || rm -f \$DIR/instance_id\n$runBg",
+                note = "nohup + redirección a \$DIR/logs/run.log y stdin desde /dev/null: el prompt de " +
+                    "aShell vuelve enseguida y puedes ejecutar la sonda en el mismo aShell. " +
+                    "Si cambias el tamaño de storage, borra antes \$DIR/storage.img.",
+            ),
+            CommandStep(
+                id = "ashell-probe",
+                title = "4 · Leer CID y ejecutar la sonda por vsock (sin PTY)",
+                command = "sleep 6\n" +
+                    "CID=\$(grep -o 'with CID [0-9]*' \$DIR/logs/run.log | tail -1 | awk '{print \$3}')\n" +
+                    "echo \"CID=\$CID\"\n" +
+                    "\$DIR/$CLIENT_NAME \$CID 5000 -c probe",
+                note = "Modo no interactivo: envía 'probe', hace shutdown(SHUT_WR) y muestra la respuesta " +
+                    "de la sonda. Para otro comando: $CLIENT_NAME <CID> 5000 -c 'uname -a'.",
+            ),
+            CommandStep(
+                id = "ashell-logs",
+                title = "5 · Copiar logs a la app (sin adb pull)",
+                command = "cp \$DIR/logs/run.log \$DIR/logs/vm.log \$DIR/logs/console.log \$APP/logs/ 2>/dev/null\n" +
+                    "echo \"\$CID\" > \$APP/logs/cid.txt",
+                note = "Luego abre la app y pulsa 'Actualizar logs' (VM o Diagnóstico).",
+            ),
+            CommandStep(
+                id = "ashell-stop",
+                title = "6 · Detener la VM",
+                command = "pkill -TERM -f 'com.android.virt/bin/vm run-app'",
+                note = "Envía SIGTERM al proceso vm run-app en segundo plano. El payload sale con código 0.",
+            ),
+        )
+    }
 
     private fun readTail(file: File, limit: Int): String {
         if (!file.isFile) return ""

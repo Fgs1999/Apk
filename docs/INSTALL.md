@@ -272,3 +272,49 @@ No se toca `/data/local/tmp/microdroid/` ni ningún archivo del sistema.
   `dist/logs/vm.log` y `dist/logs/console.log` al informe.
 - Comprueba la ayuda real: `adb shell /apex/com.android.virt/bin/vm run-app --help`.
 - Consulta la tabla de solución de problemas del [README](../README.md#13-solución-de-problemas).
+
+---
+
+## 10. Sonda de fase 2 sin PC (aShell / Shizuku, UID 2000)
+
+La app host incluye la tarjeta "COMANDOS DIRECTOS · aShell / Shizuku (SIN PC)" en
+la pestaña VM. Los archivos se copian desde la app con `cp` (no `adb push`):
+
+```sh
+DIR=/data/local/tmp/microlinux-lab
+APP=/sdcard/Android/data/com.microlinux.avflab/files
+mkdir -p $DIR/logs
+cp $APP/payload/Microdroid-Payload.apk $DIR/Microdroid-Payload.apk
+cp $APP/scripts/microlab-client $DIR/microlab-client
+chmod 755 $DIR/microlab-client
+[ -s $DIR/instance_id ] || rm -f $DIR/instance_id
+
+/apex/com.android.virt/bin/vm create-idsig $DIR/Microdroid-Payload.apk $DIR/payload.idsig
+[ -s $DIR/instance_id ] || rm -f $DIR/instance_id
+nohup /apex/com.android.virt/bin/vm run-app --name MicrodroidLinuxLab --mem 256 --debug full   --log $DIR/logs/vm.log --console $DIR/logs/console.log   --storage $DIR/storage.img --storage-size 16777216   --config-path assets/vm_config.json --instance-id-file $DIR/instance_id   $DIR/Microdroid-Payload.apk $DIR/payload.idsig $DIR/instance.img > $DIR/logs/run.log 2>&1 < /dev/null &
+
+# en el mismo aShell, después de unos segundos:
+sleep 6
+CID=$(grep -o 'with CID [0-9]*' $DIR/logs/run.log | tail -1 | awk '{print $3}')
+echo "CID=$CID"
+$DIR/microlab-client $CID 5000 -c probe
+
+# copiar los logs a la app (sin adb pull)
+cp $DIR/logs/run.log $DIR/logs/vm.log $DIR/logs/console.log $APP/logs/ 2>/dev/null
+echo "$CID" > $APP/logs/cid.txt
+
+# parar
+pkill -TERM -f 'com.android.virt/bin/vm run-app'
+```
+
+Notas:
+- `nohup ... &` deja el prompt libre para ejecutar la sonda en el mismo aShell.
+- `microlab-client <CID> 5000 -c probe` usa modo no interactivo (sin PTY), envía
+  `probe`, hace `shutdown(SHUT_WR)` y muestra la respuesta de la sonda.
+- `instance_id` vacío (0 bytes) se borra antes de lanzar porque `run-app` lo lee
+  con `read_exact` y rompería si no tiene 64 bytes.
+- La sonda escribe en el invitado `probe-state.txt` y `probe-history.log` en el
+  almacenamiento cifrado; relanzar la VM con el mismo `--storage` y volver a
+  ejecutar `probe` debe mostrar `previous=yes` y un `boot_seq` mayor.
+- Modo interactivo completo (raw TTY): `microlab-client <CID> 5000` desde
+  `adb shell -t` o Termux+ADB.

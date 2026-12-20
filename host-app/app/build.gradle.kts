@@ -15,7 +15,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val labVersionName = "0.1.0"
+val labVersionName = "0.2.0-probe"
 val distDir: File = rootProject.projectDir.parentFile.resolve("dist")
 val scriptsDir: File = rootProject.projectDir.parentFile.resolve("scripts")
 
@@ -42,6 +42,10 @@ abstract class CopyLabAssets : DefaultTask() {
         if (config == null || !config.isFile) {
             throw GradleException("Missing dist/vm_config.json. Run scripts/build-payload.sh first.")
         }
+        val client = files.firstOrNull { it.name == "microlab-client" }
+        if (client == null || !client.isFile) {
+            throw GradleException("Missing dist/microlab-client. Run scripts/build-client.sh first.")
+        }
         val out = outputDir.get().asFile
         out.deleteRecursively()
         out.mkdirs()
@@ -52,7 +56,11 @@ abstract class CopyLabAssets : DefaultTask() {
 }
 
 val copyLabAssets = tasks.register<CopyLabAssets>("copyLabAssets") {
-    sourceFiles.from(File(distDir, "Microdroid-Payload.apk"), File(distDir, "vm_config.json"))
+    sourceFiles.from(
+        File(distDir, "Microdroid-Payload.apk"),
+        File(distDir, "vm_config.json"),
+        File(distDir, "microlab-client"),
+    )
     sourceFiles.from(
         listOf("adb-preflight.sh", "adb-install.sh", "adb-prepare.sh", "adb-run.sh", "adb-stop.sh", "adb-logs.sh")
             .map { File(scriptsDir, it) }
@@ -67,7 +75,7 @@ android {
         applicationId = "com.microlinux.avflab"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
+        versionCode = 2
         versionName = labVersionName
     }
 

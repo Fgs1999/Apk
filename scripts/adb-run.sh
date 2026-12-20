@@ -79,6 +79,8 @@ else
 fi
 
 if echo "$HELP" | grep -q -- "--instance-id-file"; then
+  # run-app reads this file with read_exact; an empty (0 byte) file breaks it.
+  "$ADB" shell "[ -s $VM_DIR/instance_id ] || rm -f $VM_DIR/instance_id" || true
   CMD="$CMD --instance-id-file $VM_DIR/instance_id"
 fi
 
@@ -109,6 +111,10 @@ for f in "$LOG_DIR/run-output.log" "$LOG_DIR/vm.log" "$LOG_DIR/console.log" "$LO
   "$ADB" push "$f" "$APP_REL/logs/" >/dev/null 2>&1 || true
 done
 
+echo
+echo "== Tip: probe from another terminal (UID 2000, no root) =="
+echo "  CID: see dist/logs/cid.txt"
+echo "  adb shell $VM_DIR/microlab-client <CID> 5000 -c probe"
 echo
 echo "== Payload log highlights =="
 grep -hE "with CID|payload started|payload is ready|payload finished|MICROLAB|VM ended|error" "$LOG_DIR/run-output.log" "$LOG_DIR/vm.log" 2>/dev/null | tail -n 40 || true
