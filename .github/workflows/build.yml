@@ -1,0 +1,144 @@
+name: Build Microdroid Linux Lab
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  LAB_VERSION: 0.1.0
+  PAYLOAD_VERSION: 0.1.0-stage1
+  ANDROID_PLATFORM: android-35
+  BUILD_TOOLS_VERSION: 35.0.0
+  NDK_VERSION: 27.2.12479018
+  CMAKE_VERSION: 3.22.1
+  GRADLE_VERSION: 8.11.1
+
+jobs:
+  build:
+    name: Build payload + host app (ARM64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4.2.2
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v4.7.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # Pinned SDK packages: platform android-35, build-tools 35.0.0,
+      # NDK r27c (27.2.12479018) and CMake 3.22.1 (ships ninja).
+      - name: Set up Android SDK, NDK, CMake and Ninja
+        uses: android-actions/setup-android@v3.2.0
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018 cmake;3.22.1'
+
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4.2.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('host-app/gradle/wrapper/gradle-wrapper.properties', 'host-app/**/*.gradle.kts', 'host-app/gradle.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: Verify pinned toolchain and script syntax
+        run: |
+          set -euo pipefail
+          grep -q 'gradle-8.11.1-bin.zip' host-app/gradle/wrapper/gradle-wrapper.properties
+          grep -q 'android-15.0.0_r1' payload/include/vm_payload.h
+          chmod +x scripts/*.sh host-app/gradlew
+          for f in scripts/*.sh; do bash -n "$f"; done
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-}"
+          ls "$ANDROID_HOME/ndk/$NDK_VERSION/build/cmake/android.toolchain.cmake"
+          ls "$ANDROID_HOME/cmake/$CMAKE_VERSION/bin/ninja"
+          ls "$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION/aapt2"
+          java -version
+
+      - name: Build Microdroid payload (ARM64 only) and payload APK
+        env:
+          LAB_VERSION: ${{ env.PAYLOAD_VERSION }}
+        run: bash scripts/build-payload.sh
+
+      - name: Build host Android application
+        run: bash scripts/build-host.sh
+
+      - name: Verify artifacts, ELF checks, SHA256 and BUILD-INFO
+        run: bash scripts/verify-artifacts.sh
+
+      - name: Upload APKs, checksums, build info and ADB scripts
+        uses: actions/upload-artifact@v4.6.0
+        with:
+          name: microdroid-linux-lab-${{ env.LAB_VERSION }}${{ github.ref_type == 'tag' && format('-{0}', github.ref_name) || '' }}
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            dist/Microdroid-Linux-Lab.apk
+            dist/Microdroid-Payload.apk
+            dist/SHA256SUMS.txt
+            dist/BUILD-INFO.txt
+            dist/vm_config.json
+            scripts/adb-preflight.sh
+            scripts/adb-install.sh
+            scripts/adb-prepare.sh
+            scripts/adb-run.sh
+            scripts/adb-stop.sh
+            scripts/adb-logs.sh
+            docs/INSTALL.md
+
+      - name: Upload build summary
+        if: always()
+        run: |
+          {
+            echo "## Microdroid Linux Lab build"
+            echo ""
+            echo "- Host APK: \`dist/Microdroid-Linux-Lab.apk\` (package \`com.microlinux.avflab\`)"
+            echo "- Payload APK: \`dist/Microdroid-Payload.apk\` (payload \`microlab_payload.so\`, ARM64)"
+            echo "- Payload version: \`$PAYLOAD_VERSION\`"
+            echo "- NDK: \`$NDK_VERSION\` · build-tools: \`$BUILD_TOOLS_VERSION\` · Gradle: \`$GRADLE_VERSION\`"
+            echo ""
+            if [ -f dist/SHA256SUMS.txt ]; then
+              echo '```'
+              cat dist/SHA256SUMS.txt
+              echo '```'
+            else
+              echo "Build did not reach artifact generation."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Create experimental GitHub Release (tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          gh release create "$TAG" \
+            dist/Microdroid-Linux-Lab.apk \
+            dist/Microdroid-Payload.apk \
+            dist/SHA256SUMS.txt \
+            dist/BUILD-INFO.txt \
+            dist/vm_config.json \
+            scripts/adb-preflight.sh \
+            scripts/adb-install.sh \
+            scripts/adb-prepare.sh \
+            scripts/adb-run.sh \
+            scripts/adb-stop.sh \
+            scripts/adb-logs.sh \
+            docs/INSTALL.md \
+            --title "Microdroid Linux Lab ${TAG} (experimental)" \
+            --prerelease \
+            --notes-file docs/RELEASE-NOTES.md
