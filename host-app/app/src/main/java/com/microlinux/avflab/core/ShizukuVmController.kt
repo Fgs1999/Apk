@@ -6,6 +6,8 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.IBinder
 import android.os.RemoteException
+import android.util.Log
+import com.microlinux.avflab.BuildConfig
 import com.microlinux.avflab.shizuku.IShizukuUserService
 import com.microlinux.avflab.shizuku.UserService
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -18,6 +20,10 @@ class ShizukuVmController(private val context: Context) {
 
     private var service: IShizukuUserService? = null
     private var connection: ServiceConnection? = null
+
+    @Volatile
+    var lastBindError: String = ""
+        private set
 
     val serviceVersion: Int
         get() = runCatching { service?.serviceVersion ?: -1 }.getOrDefault(-1)
@@ -52,13 +58,27 @@ class ShizukuVmController(private val context: Context) {
 
     suspend fun bind(): Boolean {
         if (service != null) return true
-        if (!hasPermission()) return false
+        if (!ping()) {
+            lastBindError = "Shizuku binder no responde (pingBinder=false). Inicia Shizuku."
+            Log.e(TAG, lastBindError)
+            return false
+        }
+        if (isPreV11()) {
+            lastBindError = "Shizuku demasiado antiguo (pre-v11)."
+            Log.e(TAG, lastBindError)
+            return false
+        }
+        if (!hasPermission()) {
+            lastBindError = "Shizuku no autorizado (checkSelfPermission != GRANTED)."
+            Log.e(TAG, lastBindError)
+            return false
+        }
         val component = ComponentName(context.packageName, UserService::class.java.name)
         val args = Shizuku.UserServiceArgs(component)
             .daemon(false)
             .processNameSuffix("service")
-            .debuggable(false)
-            .version(1)
+            .debuggable(BuildConfig.DEBUG)
+            .version(BuildConfig.VERSION_CODE)
         val latch = CountDownLatch(1)
         val conn = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -73,9 +93,18 @@ class ShizukuVmController(private val context: Context) {
         connection = conn
         return try {
             Shizuku.bindUserService(args, conn)
-            latch.await(15, TimeUnit.SECONDS)
-            service != null
+            val connected = latch.await(15, TimeUnit.SECONDS)
+            if (!connected || service == null) {
+                lastBindError = "Timeout (15s) esperando onServiceConnected. Shizuku v=${version()}, binder=${ping()}, permiso=${hasPermission()}."
+                Log.e(TAG, lastBindError)
+                service = null
+                return false
+            }
+            lastBindError = ""
+            true
         } catch (e: Exception) {
+            lastBindError = "${e.javaClass.simpleName}: ${e.message} (Shizuku v=${version()}, binder=${ping()})"
+            Log.e(TAG, lastBindError, e)
             service = null
             false
         }
@@ -102,15 +131,21 @@ class ShizukuVmController(private val context: Context) {
     fun runProbe(command: String): String = call { runProbe(command) }
     fun copyLogs(): String = call { copyLogs() }
     fun stopVm(): String = call { stopVm() }
+    fun preflight(): String = call { preflight() }
+    fun vmAlive(): Boolean = runCatching { service?.vmAlive() ?: false }.getOrDefault(false)
 
     private fun call(block: IShizukuUserService.() -> String): String {
         val s = svc() ?: return "ERROR: servicio Shizuku no vinculado."
         return try {
             s.block()
         } catch (e: RemoteException) {
-            "ERROR: ${e.message}"
+            "ERROR: ${e.javaClass.simpleName}: ${e.message}"
         } catch (e: Exception) {
-            "ERROR: ${e.message}"
+            "ERROR: ${e.javaClass.simpleName}: ${e.message}"
         }
+    }
+
+    companion object {
+        private const val TAG = "ShizukuVmController"
     }
 }

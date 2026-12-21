@@ -31,7 +31,10 @@ fi
   done
   echo
   echo "-- Files and APEX --"
-  "$ADB" shell 'for p in /dev/gzvm /dev/kvm /dev/vfio/vfio /apex/com.android.virt /apex/com.android.virt/bin/vm; do if [ -e "$p" ]; then ls -ld "$p"; else echo "MISSING: $p"; fi; done' 2>&1
+  "$ADB" shell 'for p in /dev/gzvm /dev/kvm /dev/gunyah /dev/vfio/vfio /apex/com.android.virt /apex/com.android.virt/bin/vm; do if [ -e "$p" ]; then ls -ld "$p"; else echo "MISSING: $p"; fi; done' 2>&1
+  echo
+  echo "-- Hypervisor node check (MediaTek GenieZone / KVM / Gunyah) --"
+  "$ADB" shell 'if [ -e /dev/gzvm ] || [ -e /dev/kvm ] || [ -e /dev/gunyah ]; then echo "OK: hypervisor node present"; else echo "ERROR: no /dev/gzvm, /dev/kvm or /dev/gunyah"; fi' 2>&1
   echo
   echo "-- Features and packages --"
   "$ADB" shell 'pm list features | grep -iE "virtualization|vm" || true; pm list packages | grep -iE "com.android.virt|virtualization" || true' 2>&1

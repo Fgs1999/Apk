@@ -9,5 +9,7 @@ interface IShizukuUserService {
     String runProbe(String command) = 5;
     String copyLogs() = 6;
     String stopVm() = 7;
-    int getServiceVersion() = 8;
+    String preflight() = 8;
+    boolean vmAlive() = 9;
+    int getServiceVersion() = 10;
 }

@@ -30,7 +30,13 @@ data class LabUiState(
     val lastPreparedAt: String? = null,
     val shizukuStatus: String = "No comprobado",
     val shizukuReady: Boolean = false,
+    val shizukuBindError: String = "",
     val probeResult: String = "",
+    val preflightResult: String = "",
+    val autoSondaRunning: Boolean = false,
+    val autoSondaStatus: String = "",
+    val autoSondaReport: String = "",
+    val stopVmAfterProbe: Boolean = false,
 )
 
 class LabViewModel(application: Application) : AndroidViewModel(application) {
@@ -58,6 +64,21 @@ class LabViewModel(application: Application) : AndroidViewModel(application) {
         shizuku.addPermissionListener(shizukuPermissionListener)
         refreshShizukuStatus()
         note("App iniciada. Usa Shizuku para ejecutar la VM desde la propia app.")
+        viewModelScope.launch {
+            if (shizuku.ping() && shizuku.hasPermission()) {
+                val ok = withContext(Dispatchers.IO) { shizuku.bind() }
+                if (ok) {
+                    val list = withContext(Dispatchers.IO) { shizuku.listVm() }
+                    val copy = withContext(Dispatchers.IO) { shizuku.copyLogs() }
+                    note("Auto-vinculado a Shizuku. ${list.take(120)}")
+                    val app = getApplication<Application>()
+                    val logs = withContext(Dispatchers.IO) { LabRepository.readLogs(app) }
+                    uiState = uiState.copy(logs = logs, shizukuReady = true, shizukuStatus = "Servicio Shizuku vinculado")
+                } else {
+                    uiState = uiState.copy(shizukuBindError = shizuku.lastBindError)
+                }
+            }
+        }
         refresh()
     }
 
@@ -138,7 +159,11 @@ class LabViewModel(application: Application) : AndroidViewModel(application) {
             !shizuku.hasPermission() -> "Shizuku no autorizado"
             else -> "Shizuku listo (v${shizuku.version()})"
         }
-        uiState = uiState.copy(shizukuStatus = status, shizukuReady = ready)
+        uiState = uiState.copy(shizukuStatus = status, shizukuReady = ready, shizukuBindError = if (ready) uiState.shizukuBindError else uiState.shizukuBindError)
+    }
+
+    fun setStopVmAfterProbe(value: Boolean) {
+        uiState = uiState.copy(stopVmAfterProbe = value)
     }
 
     fun authorizeShizuku() {
@@ -164,8 +189,9 @@ class LabViewModel(application: Application) : AndroidViewModel(application) {
                 busy = false,
                 shizukuReady = ok,
                 shizukuStatus = if (ok) "Servicio Shizuku vinculado" else "No se pudo vincular el servicio",
+                shizukuBindError = if (ok) "" else shizuku.lastBindError,
             )
-            note(if (ok) "Servicio Shizuku vinculado (UID 2000)." else "Error al vincular el servicio Shizuku.")
+            note(if (ok) "Servicio Shizuku vinculado (UID 2000)." else "Error al vincular: ${shizuku.lastBindError}")
         }
     }
 
@@ -208,6 +234,113 @@ class LabViewModel(application: Application) : AndroidViewModel(application) {
             note("Sonda: ${result.take(200)}")
             val logs = withContext(Dispatchers.IO) { LabRepository.readLogs(app) }
             uiState = uiState.copy(logs = logs)
+        }
+    }
+
+    fun runAutoSonda() {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            uiState = uiState.copy(busy = true, autoSondaRunning = true, autoSondaReport = "", autoSondaStatus = "1/8 Autorizando Shizuku…")
+            if (!shizuku.ping()) {
+                uiState = uiState.copy(busy = false, autoSondaRunning = false, autoSondaStatus = "ERROR: Shizuku no disponible. Inicia Shizuku.")
+                return@launch
+            }
+            if (!shizuku.hasPermission()) {
+                uiState = uiState.copy(busy = false, autoSondaRunning = false, autoSondaStatus = "ERROR: Shizuku no autorizado. Pulsa 'Autorizar Shizuku'.")
+                return@launch
+            }
+            uiState = uiState.copy(autoSondaStatus = "2/8 Vinculando UserService…")
+            val bound = withContext(Dispatchers.IO) { shizuku.bind() }
+            if (!bound) {
+                val err = shizuku.lastBindError
+                uiState = uiState.copy(busy = false, autoSondaRunning = false, autoSondaStatus = "ERROR al vincular: $err", shizukuBindError = err)
+                return@launch
+            }
+            uiState = uiState.copy(shizukuReady = true, shizukuStatus = "Servicio Shizuku vinculado", shizukuBindError = "")
+
+            uiState = uiState.copy(autoSondaStatus = "3/8 Preflight AVF…")
+            val preflight = withContext(Dispatchers.IO) { shizuku.preflight() }
+            uiState = uiState.copy(preflightResult = preflight)
+            note("Preflight:\n$preflight")
+
+            uiState = uiState.copy(autoSondaStatus = "4/8 Preparando archivos…")
+            val prep = withContext(Dispatchers.IO) { shizuku.prepareFiles() }
+            note(prep)
+            val idsig = withContext(Dispatchers.IO) { shizuku.createIdsig() }
+            note(idsig)
+
+            val storage = if (uiState.storageMib > 0) uiState.storageMib else 16
+            uiState = uiState.copy(autoSondaStatus = "5/8 Iniciando VM (${uiState.memMib} MiB, storage $storage MiB)…")
+            val run = withContext(Dispatchers.IO) { shizuku.startVm(uiState.memMib, storage) }
+            note(run)
+
+            uiState = uiState.copy(autoSondaStatus = "6/8 Esperando CID y sonda vsock (hasta 15 s)…")
+            var cid: String? = null
+            var probeResult = ""
+            var success = false
+            for (i in 1..38) {
+                kotlinx.coroutines.delay(400)
+                if (!shizuku.vmAlive()) {
+                    note("VM no sigue viva en el intento $i.")
+                    break
+                }
+                val list = withContext(Dispatchers.IO) { shizuku.listVm() }
+                val m = Regex("CID\\s+(\\d+)").find(list) ?: Regex("(\\d{4,})").find(list)
+                if (m != null) {
+                    cid = m.groupValues[1]
+                    val attempt = withContext(Dispatchers.IO) { shizuku.runProbe("probe") }
+                    if (!attempt.startsWith("ERROR")) {
+                        probeResult = attempt
+                        success = true
+                        break
+                    } else {
+                        probeResult = attempt
+                    }
+                }
+            }
+            if (cid == null) {
+                val list = withContext(Dispatchers.IO) { shizuku.listVm() }
+                note("No se obtuvo CID. listVm: ${list.take(200)}")
+            }
+
+            uiState = uiState.copy(autoSondaStatus = "7/8 Copiando logs…")
+            val copyRes = withContext(Dispatchers.IO) { shizuku.copyLogs() }
+            note(copyRes)
+            val logs = withContext(Dispatchers.IO) { LabRepository.readLogs(app) }
+            uiState = uiState.copy(logs = logs, probeResult = if (probeResult.isNotBlank()) probeResult else uiState.probeResult)
+
+            if (uiState.stopVmAfterProbe) {
+                uiState = uiState.copy(autoSondaStatus = "8/8 Deteniendo VM…")
+                val stop = withContext(Dispatchers.IO) { shizuku.stopVm() }
+                note(stop)
+            } else {
+                uiState = uiState.copy(autoSondaStatus = "8/8 Listo (VM en ejecución)")
+            }
+
+            val report = buildString {
+                appendLine("=== AUTO-SONDA (1 clic) ===")
+                appendLine("Estado: ${if (success) "OK" else "FALLO/PARCIAL"}")
+                appendLine("CID: ${cid ?: logs.cid ?: "—"}")
+                appendLine()
+                appendLine("--- PREFLIGHT ---")
+                appendLine(preflight)
+                appendLine()
+                appendLine("--- PROBE ---")
+                appendLine(if (probeResult.isNotBlank()) probeResult else uiState.probeResult)
+                appendLine()
+                appendLine("--- run.log (últimas 40 líneas) ---")
+                appendLine(logs.runOutput.lines().takeLast(40).joinToString("\n"))
+                appendLine()
+                appendLine("--- vm.log (últimas 40 líneas) ---")
+                appendLine(logs.vmLog.lines().takeLast(40).joinToString("\n"))
+            }
+            uiState = uiState.copy(
+                autoSondaReport = report,
+                autoSondaStatus = if (success) "Completado OK (CID=${cid ?: logs.cid})" else "Completado con incidencias",
+                busy = false,
+                autoSondaRunning = false,
+            )
+            note(if (success) "Auto-sonda completada OK." else "Auto-sonda completada con incidencias.")
         }
     }
 

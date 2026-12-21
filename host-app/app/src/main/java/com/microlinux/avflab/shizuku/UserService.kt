@@ -1,12 +1,15 @@
 package com.microlinux.avflab.shizuku
 
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.os.IBinder
 import android.os.Process
+import androidx.annotation.Keep
 import java.io.File
 
-class UserService : Service() {
+@Keep
+class UserService @JvmOverloads constructor(context: Context? = null) : Service() {
 
     private val vmBin = "/apex/com.android.virt/bin/vm"
     private val vmDir = "/data/local/tmp/microlinux-lab"
@@ -84,7 +87,43 @@ class UserService : Service() {
             return execShell("pkill -TERM -f 'com.android.virt/bin/vm run-app' || true; echo STOPPED")
         }
 
+        override fun preflight(): String {
+            val hyp = readProp("ro.boot.hypervisor.vm.supported")
+            val node = when {
+                File("/dev/gzvm").exists() -> "/dev/gzvm"
+                File("/dev/kvm").exists() -> "/dev/kvm"
+                File("/dev/gunyah").exists() -> "/dev/gunyah"
+                else -> ""
+            }
+            val info = execShell("$vmBin info")
+            return buildString {
+                appendLine("PREFLIGHT")
+                appendLine("hypervisor.vm.supported=$hyp")
+                appendLine("hypervisor node=${node.ifEmpty { "MISSING" }}")
+                appendLine("vm info:")
+                appendLine(info)
+                if (hyp != "1") appendLine("WARN: hypervisor.vm.supported != 1")
+                if (node.isEmpty()) appendLine("WARN: no /dev/kvm, /dev/gzvm or /dev/gunyah")
+            }.trimEnd()
+        }
+
+        override fun vmAlive(): Boolean {
+            val out = execShell("pgrep -f 'com.android.virt/bin/vm run-app' || true")
+            return out.trim().isNotEmpty() && !out.startsWith("ERROR")
+        }
+
         override fun getServiceVersion(): Int = 1
+
+        private fun readProp(key: String): String {
+            return try {
+                val clazz = Class.forName("android.os.SystemProperties")
+                val method = clazz.getMethod("get", String::class.java, String::class.java)
+                val value = method.invoke(null, key, "") as? String
+                value?.trim().orEmpty()
+            } catch (e: Exception) {
+                ""
+            }
+        }
 
         private fun detectCid(): String? {
             val fromList = execShell("$vmBin list")

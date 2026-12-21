@@ -377,6 +377,8 @@ fun VmManagerScreen(
     onRefreshLogsShizuku: () -> Unit = {},
     onStopVmShizuku: () -> Unit = {},
     onRefreshShizukuStatus: () -> Unit = {},
+    onRunAutoSonda: () -> Unit = {},
+    onSetStopVmAfterProbe: (Boolean) -> Unit = {},
 ) {
     val logs = state.logs
     val staged = state.staged
@@ -419,6 +421,15 @@ fun VmManagerScreen(
                 color = LabColors.Text,
                 fontFamily = FontFamily.Monospace,
             )
+            if (state.shizukuBindError.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Error técnico: ${state.shizukuBindError}",
+                    fontSize = 11.sp,
+                    color = LabColors.Red,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onAuthorizeShizuku, enabled = !state.busy) {
@@ -427,6 +438,24 @@ fun VmManagerScreen(
                 OutlinedButton(onClick = onBindShizuku, enabled = !state.busy && state.shizukuReady) {
                     Text("Vincular servicio")
                 }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onRunAutoSonda, enabled = !state.busy && state.shizukuReady) {
+                    Text(if (state.autoSondaRunning) "Auto-sonda en curso…" else "Auto-Sonda (1 clic)")
+                }
+                OutlinedButton(onClick = { onSetStopVmAfterProbe(!state.stopVmAfterProbe) }, enabled = !state.busy) {
+                    Text(if (state.stopVmAfterProbe) "Detener VM al terminar: SÍ" else "Detener VM al terminar: NO")
+                }
+            }
+            if (state.autoSondaStatus.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    state.autoSondaStatus,
+                    fontSize = 11.sp,
+                    color = LabColors.Cyan,
+                    fontFamily = FontFamily.Monospace,
+                )
             }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -453,6 +482,16 @@ fun VmManagerScreen(
                 Spacer(Modifier.height(8.dp))
                 Text("Resultado de la sonda:", fontSize = 11.sp, color = LabColors.Muted)
                 MonoBlock(text = state.probeResult, maxHeight = 160.dp)
+            }
+            if (state.autoSondaReport.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text("Reporte completo auto-sonda:", fontSize = 11.sp, color = LabColors.Muted)
+                MonoBlock(text = state.autoSondaReport, maxHeight = 220.dp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { onCopy("auto-sonda", state.autoSondaReport) }) {
+                        Text("Copiar reporte completo", color = LabColors.Cyan, fontSize = 12.sp)
+                    }
+                }
             }
             Spacer(Modifier.height(4.dp))
             TextButton(onClick = onRefreshShizukuStatus) {

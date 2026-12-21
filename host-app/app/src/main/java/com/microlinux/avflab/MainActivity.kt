@@ -156,6 +156,8 @@ fun LabApp(viewModel: LabViewModel = viewModel()) {
                     onRefreshLogsShizuku = viewModel::refreshLogsShizuku,
                     onStopVmShizuku = viewModel::stopVmShizuku,
                     onRefreshShizukuStatus = viewModel::refreshShizukuStatus,
+                    onRunAutoSonda = viewModel::runAutoSonda,
+                    onSetStopVmAfterProbe = viewModel::setStopVmAfterProbe,
                 )
                 2 -> LinuxScreen(state = state)
                 else -> DiagnosticsScreen(

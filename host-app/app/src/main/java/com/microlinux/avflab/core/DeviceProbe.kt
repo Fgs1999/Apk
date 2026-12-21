@@ -29,6 +29,8 @@ data class DeviceReport(
     val gzvmPresent: Boolean,
     val gzvmReadable: Boolean,
     val kvmPresent: Boolean,
+    val gunyahPresent: Boolean,
+    val hypervisorNodePresent: Boolean,
     val vfioPresent: Boolean,
     val arch: String,
     val microdroidState: String,
@@ -71,6 +73,8 @@ object DeviceProbe {
         val gzvmPresent = gzvm.exists()
         val gzvmReadable = runCatching { gzvm.exists() && gzvm.canRead() }.getOrDefault(false)
         val kvmPresent = File("/dev/kvm").exists()
+        val gunyahPresent = File("/dev/gunyah").exists()
+        val hypervisorNodePresent = gzvmPresent || kvmPresent || gunyahPresent
         val vfioPresent = File("/dev/vfio/vfio").exists()
 
         val arch = Build.SUPPORTED_64_BIT_ABIS.firstOrNull()
@@ -278,6 +282,8 @@ object DeviceProbe {
             gzvmPresent = gzvmPresent,
             gzvmReadable = gzvmReadable,
             kvmPresent = kvmPresent,
+            gunyahPresent = gunyahPresent,
+            hypervisorNodePresent = hypervisorNodePresent,
             vfioPresent = vfioPresent,
             arch = arch,
             microdroidState = microdroidState,
