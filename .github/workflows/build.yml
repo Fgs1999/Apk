@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  LAB_VERSION: 0.2.0-probe
+  LAB_VERSION: 0.2.1-clientfix
   PAYLOAD_VERSION: 0.2.0-stage2-probe
   ANDROID_PLATFORM: android-35
   BUILD_TOOLS_VERSION: 35.0.0
@@ -85,6 +85,35 @@ jobs:
       - name: Build microlab-client (ARM64 host vsock client)
         run: bash scripts/build-client.sh
 
+      - name: Verify microlab-client ELF (ARM64, dynamic PIE, Android interpreter)
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          NDK="$SDK/ndk/$NDK_VERSION"
+          RE="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          for f in dist/microlab-client dist/microlab-client-prod; do
+            test -s "$f"
+            "$RE" -h "$f" | grep -q 'ELF64'
+            "$RE" -h "$f" | grep -q 'AArch64'
+            "$RE" -h "$f" | grep -q 'DYN (Shared object file)'
+            "$RE" -l "$f" | grep -q '/system/bin/linker64'
+            "$RE" -d "$f" | grep -q 'libc.so'
+            echo "OK: $f"
+          done
+          # No-arg execution test only when an Android ARM64 runtime is available.
+          if command -v qemu-aarch64 >/dev/null 2>&1 || command -v qemu-aarch64-static >/dev/null 2>&1; then
+            QEMU="$(command -v qemu-aarch64 || command -v qemu-aarch64-static)"
+            set +e
+            "$QEMU" dist/microlab-client >/tmp/mlc.out 2>/tmp/mlc.err
+            rc=$?
+            set -e
+            echo "no-arg exit code: $rc"
+            cat /tmp/mlc.out /tmp/mlc.err
+            test "$rc" -eq 2
+          else
+            echo "NOTE: no Android ARM64 runtime in CI; skipping execution smoke test."
+          fi
+
       - name: Build host Android application
         run: bash scripts/build-host.sh
 
@@ -101,6 +130,7 @@ jobs:
             dist/Microdroid-Linux-Lab.apk
             dist/Microdroid-Payload.apk
             dist/microlab-client
+            dist/microlab-client-prod
             dist/SHA256SUMS.txt
             dist/BUILD-INFO.txt
             dist/vm_config.json

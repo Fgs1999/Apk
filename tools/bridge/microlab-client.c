@@ -147,6 +147,7 @@ static int drain_socket(int sock) {
 
 /* Single command mode: works without a TTY. */
 static int run_command(int sock, const char* command) {
+    fprintf(stderr, "microlab-client: sending command: %s\n", command);
     size_t len = strlen(command);
     if (!write_all(sock, command, len)) {
         fprintf(stderr, "microlab-client: send failed: %s\n", strerror(errno));
@@ -159,8 +160,11 @@ static int run_command(int sock, const char* command) {
         }
     }
     /* Tell the guest no more request bytes are coming. */
+    fprintf(stderr, "microlab-client: shutting down write side, draining reply\n");
     shutdown(sock, SHUT_WR);
-    return drain_socket(sock);
+    int rc = drain_socket(sock);
+    fprintf(stderr, "microlab-client: reply drained (rc=%d)\n", rc);
+    return rc;
 }
 
 /* Stream mode: forwards stdin, half-closes with shutdown(SHUT_WR) at EOF. */
@@ -240,6 +244,7 @@ static int run_stream(int sock, bool raw_tty) {
 }
 
 int main(int argc, char** argv) {
+    fprintf(stderr, "microlab-client: starting (argc=%d)\n", argc);
     const char* command = NULL;
     int wait_seconds = 5;
     bool have_cid = false;
@@ -300,9 +305,13 @@ int main(int argc, char** argv) {
     }
 
     if (!have_cid || !have_port) {
+        fprintf(stderr, "microlab-client: missing required <CID> and/or <PORT>\n");
         usage(stderr);
         return 2;
     }
+
+    fprintf(stderr, "microlab-client: args parsed cid=%u port=%u mode=%s wait=%d\n",
+            cid, port, command != NULL ? "command" : "stream", wait_seconds);
 
     signal(SIGPIPE, SIG_IGN);
     struct sigaction sa;
@@ -311,12 +320,15 @@ int main(int argc, char** argv) {
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
 
+    fprintf(stderr, "microlab-client: connecting to vsock cid=%u port=%u (wait=%ds)\n",
+            cid, port, wait_seconds);
     int sock = connect_vsock(cid, port, wait_seconds);
     if (sock < 0) {
         fprintf(stderr, "microlab-client: cannot connect to vsock cid=%u port=%u: %s\n",
                 cid, port, strerror(errno));
         return 1;
     }
+    fprintf(stderr, "microlab-client: connected (fd=%d)\n", sock);
 
     int rc;
     if (command != NULL) {

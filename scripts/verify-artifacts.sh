@@ -78,13 +78,24 @@ for marker in '\[PROBE2\]' 'vsock client connected' 'lab-exec-probe'; do
   grep -a -q "$marker" "$TMP/microlab_payload.so" || fail "payload is missing stage-2 probe marker: $marker"
 done
 
-echo "== Verify microlab-client =="
+echo "== Verify microlab-client (diagnostic, dynamic PIE) =="
 CLIENT_ELF="$("$LLVM_BIN/llvm-readelf" -h "$DIST/microlab-client")"
 echo "$CLIENT_ELF" | grep -q 'ELF64' || fail "microlab-client is not ELF64"
 echo "$CLIENT_ELF" | grep -q 'AArch64' || fail "microlab-client is not AArch64"
-echo "$CLIENT_ELF" | grep -q 'DYN (Shared object file)' || fail "microlab-client is not a static PIE (DYN)"
-if "$LLVM_BIN/llvm-readelf" -d "$DIST/microlab-client" 2>/dev/null | grep -q '(NEEDED)'; then
-  fail "microlab-client must be static"
+echo "$CLIENT_ELF" | grep -q 'DYN (Shared object file)' || fail "microlab-client is not PIE (DYN)"
+"$LLVM_BIN/llvm-readelf" -l "$DIST/microlab-client" | grep -q '/system/bin/linker64' \
+  || fail "microlab-client has no Android linker interpreter"
+"$LLVM_BIN/llvm-readelf" -d "$DIST/microlab-client" | grep -q 'libc.so' \
+  || fail "microlab-client does not depend on libc.so"
+# Production variant, if present.
+if [[ -f "$DIST/microlab-client-prod" ]]; then
+  echo "== Verify microlab-client-prod (production, dynamic PIE) =="
+  PROD_ELF="$("$LLVM_BIN/llvm-readelf" -h "$DIST/microlab-client-prod")"
+  echo "$PROD_ELF" | grep -q 'ELF64' || fail "microlab-client-prod is not ELF64"
+  echo "$PROD_ELF" | grep -q 'AArch64' || fail "microlab-client-prod is not AArch64"
+  echo "$PROD_ELF" | grep -q 'DYN (Shared object file)' || fail "microlab-client-prod is not PIE (DYN)"
+  "$LLVM_BIN/llvm-readelf" -l "$DIST/microlab-client-prod" | grep -q '/system/bin/linker64' \
+    || fail "microlab-client-prod has no Android linker interpreter"
 fi
 
 echo "== Verify Microdroid-Linux-Lab.apk =="
